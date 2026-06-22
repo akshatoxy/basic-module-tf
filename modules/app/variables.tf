@@ -8,18 +8,13 @@ variable "public_subnet_ids" {
   type        = list(string)
 }
 
-variable "vpc_cidr" {
-  description = "The CIDR block for the VPC"
-  type        = string
-}
-
 variable "public_subnets_cidrs" {
   description = "The CIDR block for the public subnets"
   type        = list(string)
 }
 
 variable "vpc_cidr" {
-  type        = string
+  type = string
 }
 
 variable "instance_type" {
@@ -33,12 +28,12 @@ variable "volume_size" {
 }
 
 variable "ami_id" {
-    description = "The AMI ID for the EC2 instances"
-    type        = string
+  description = "The AMI ID for the EC2 instances"
+  type        = string
 }
 
 variable "private_subnets_ids" {
-  type        = list(string)
+  type = list(string)
 }
 
 variable "availability_zones" {

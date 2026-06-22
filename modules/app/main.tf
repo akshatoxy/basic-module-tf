@@ -1,9 +1,10 @@
 module "alb" {
   source = "terraform-aws-modules/alb/aws"
 
-  name    = "my-alb"
-  vpc_id  = var.vpc_id
-  subnets = var.public_subnet_ids
+  name               = "my-alb"
+  vpc_id             = var.vpc_id
+  subnets            = var.public_subnet_ids
+  load_balancer_type = "application"
 
   # Security Group
   security_group_ingress_rules = {
@@ -24,8 +25,8 @@ module "alb" {
 
   listeners = {
     ex-https = {
-      port            = 80
-      protocol        = "HTTP"
+      port     = 80
+      protocol = "HTTP"
 
       forward = {
         target_group_key = "ex-instance"
@@ -35,16 +36,46 @@ module "alb" {
 
   target_groups = {
     ex-instance = {
-      name_prefix      = "h1"
-      protocol         = "HTTP"
-      port             = 80
-      target_type      = ""
-      target_id        = "i-0f6d38a07d50d080f"
+      name_prefix       = "app-"
+      protocol          = "HTTP"
+      port              = 80
+      target_type       = "instance"
+      create_attachment = false
+
+      health_check = {
+        enabled             = true
+        path                = "/"
+        protocol            = "HTTP"
+        matcher             = "200"
+        interval            = 30
+        healthy_threshold   = 2
+        unhealthy_threshold = 2
+      }
     }
   }
 
   tags = {
     Environment = "Development"
+  }
+}
+
+resource "aws_security_group" "ec2" {
+  name        = "ec2_sg"
+  description = "Security group for EC2 instances"
+  vpc_id      = var.vpc_id
+
+  ingress {
+    from_port   = 80
+    to_port     = 80
+    protocol    = "tcp"
+    cidr_blocks = [var.vpc_cidr]
+  }
+
+  egress {
+    from_port   = 0
+    to_port     = 0
+    protocol    = "-1"
+    cidr_blocks = ["0.0.0.0/0"]
   }
 }
 
@@ -59,16 +90,15 @@ resource "aws_launch_template" "private" {
     }
   }
 
-  ebs_optimized = true
-  image_id = var.ami_id
+  ebs_optimized                        = true
+  image_id                             = var.ami_id
   instance_initiated_shutdown_behavior = "terminate"
-  instance_type = var.instance_type
+  instance_type                        = var.instance_type
 
   network_interfaces {
     associate_public_ip_address = false
+    security_groups             = [aws_security_group.ec2.id]
   }
-
-  vpc_security_group_ids = [aws_security_group.ec2.id]
 
   tag_specifications {
     resource_type = "instance"
@@ -82,11 +112,11 @@ resource "aws_launch_template" "private" {
 }
 
 resource "aws_autoscaling_group" "private" {
-  availability_zones = var.availability_zones
   vpc_zone_identifier = var.private_subnets_ids
-  desired_capacity   = var.desired_capacity
-  max_size           = var.max_size
-  min_size           = var.min_size
+  desired_capacity    = var.desired_capacity
+  max_size            = var.max_size
+  min_size            = var.min_size
+  target_group_arns   = [module.alb.target_groups["ex-instance"].arn]
 
   launch_template {
     id      = aws_launch_template.private.id
