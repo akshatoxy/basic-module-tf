@@ -8,6 +8,8 @@ resource "aws_db_instance" "default" {
   password               = var.password
   db_subnet_group_name   = aws_db_subnet_group.default.name
   vpc_security_group_ids = [aws_security_group.db_sg.id]
+  publicly_accessible    = false
+  storage_encrypted      = true
   skip_final_snapshot    = true
 }
 

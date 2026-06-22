@@ -1,0 +1,197 @@
+name: Terraform CI
+
+on:
+  pull_request:
+  push:
+    branches: [main]
+  workflow_dispatch:
+
+permissions:
+  contents: read
+  pull-requests: read
+
+env:
+  AWS_REGION: us-east-2
+  TF_BACKEND_CONFIG: envs/dev/config.remote.tfbackend
+
+jobs:
+  detect-changes:
+    name: Detect changed Terraform roots
+    runs-on: ubuntu-latest
+
+    outputs:
+      modules: ${{ steps.detect.outputs.modules }}
+      skip: ${{ steps.detect.outputs.skip }}
+
+    steps:
+      - uses: actions/checkout@v4
+        with:
+          fetch-depth: 0
+
+      - name: Build Terraform plan matrix
+        id: detect
+        shell: bash
+        run: |
+          set -euo pipefail
+          shopt -s nullglob
+
+          if [[ "${{ github.event_name }}" == "workflow_dispatch" ]]; then
+            : > changed_files.txt
+            echo "main.tf" >> changed_files.txt
+            for root in apps/* global/*; do
+              [[ -d "$root" ]] && echo "$root/.manual" >> changed_files.txt
+            done
+          elif [[ "${{ github.event_name }}" == "pull_request" ]]; then
+            BASE="${{ github.event.pull_request.base.sha }}"
+            HEAD="${{ github.event.pull_request.head.sha }}"
+            git diff --name-only "$BASE" "$HEAD" > changed_files.txt
+          else
+            BASE="${{ github.event.before }}"
+            HEAD="${{ github.sha }}"
+
+            if [[ "$BASE" =~ ^0+$ ]]; then
+              git diff-tree --no-commit-id --name-only -r "$HEAD" > changed_files.txt
+            else
+              git diff --name-only "$BASE" "$HEAD" > changed_files.txt
+            fi
+          fi
+
+          echo "Changed files:"
+          cat changed_files.txt
+
+          if [[ ! -s changed_files.txt ]]; then
+            echo "modules=[]" >> "$GITHUB_OUTPUT"
+            echo "skip=true" >> "$GITHUB_OUTPUT"
+            exit 0
+          fi
+
+          if ! grep -vx "CHANGELOG.md" changed_files.txt >/dev/null; then
+            echo "modules=[]" >> "$GITHUB_OUTPUT"
+            echo "skip=true" >> "$GITHUB_OUTPUT"
+            exit 0
+          fi
+
+          modules=()
+
+          add_module() {
+            local module="$1"
+
+            for existing in "${modules[@]}"; do
+              [[ "$existing" == "$module" ]] && return
+            done
+
+            modules+=("$module")
+          }
+
+          while IFS= read -r file; do
+            case "$file" in
+              main.tf|providers.tf|variables.tf|outputs.tf|envs/dev/*|modules/network/*|modules/database/*)
+                add_module "."
+                ;;
+              modules/app/*)
+                for app in apps/*; do
+                  [[ -d "$app" ]] && add_module "$app"
+                done
+                ;;
+              apps/*/*)
+                add_module "$(cut -d/ -f1-2 <<< "$file")"
+                ;;
+              global/iam/*)
+                add_module "global/iam"
+
+                for app in apps/*; do
+                  [[ -d "$app" ]] && add_module "$app"
+                done
+                ;;
+              global/*/*)
+                add_module "$(cut -d/ -f1-2 <<< "$file")"
+                ;;
+            esac
+          done < changed_files.txt
+
+          if [[ ${#modules[@]} -eq 0 ]]; then
+            echo "modules=[]" >> "$GITHUB_OUTPUT"
+            echo "skip=true" >> "$GITHUB_OUTPUT"
+            exit 0
+          fi
+
+          modules_json=$(printf "%s\n" "${modules[@]}" | jq -R . | jq -cs .)
+
+          echo "modules=$modules_json" >> "$GITHUB_OUTPUT"
+          echo "skip=false" >> "$GITHUB_OUTPUT"
+
+  terraform-plan:
+    name: Terraform plan - ${{ matrix.module }}
+    needs: detect-changes
+    if: needs.detect-changes.outputs.skip != 'true' && needs.detect-changes.outputs.modules != '[]'
+    runs-on: ubuntu-latest
+
+    strategy:
+      fail-fast: false
+      matrix:
+        module: ${{ fromJson(needs.detect-changes.outputs.modules) }}
+
+    concurrency:
+      group: terraform-plan-${{ matrix.module }}
+      cancel-in-progress: false
+
+    steps:
+      - uses: actions/checkout@v4
+
+      - uses: hashicorp/setup-terraform@v3
+
+      - name: Configure AWS credentials
+        uses: aws-actions/configure-aws-credentials@v4
+        with:
+          aws-access-key-id: ${{ secrets.AWS_ACCESS_KEY_ID }}
+          aws-secret-access-key: ${{ secrets.AWS_SECRET_ACCESS_KEY }}
+          aws-region: ${{ env.AWS_REGION }}
+
+      - name: Terraform init
+        working-directory: ${{ matrix.module }}
+        shell: bash
+        run: |
+          if [[ "${{ matrix.module }}" == "." ]]; then
+            terraform init \
+              -backend-config="${{ env.TF_BACKEND_CONFIG }}" \
+              -input=false
+          else
+            terraform init \
+              -backend-config=../../${{ env.TF_BACKEND_CONFIG }} \
+              -backend-config="key=${{ matrix.module }}/terraform.tfstate" \
+              -input=false
+          fi
+
+      - name: Terraform fmt
+        working-directory: ${{ matrix.module }}
+        run: terraform fmt -check -recursive
+
+      - name: Terraform validate
+        working-directory: ${{ matrix.module }}
+        run: terraform validate
+
+      - name: Terraform plan
+        working-directory: ${{ matrix.module }}
+        shell: bash
+        run: |
+          set +e
+
+          plan_args=(-no-color -input=false)
+
+          if [[ "${{ matrix.module }}" == "." ]]; then
+            plan_args+=(-var-file=envs/dev/terraform.tfvars)
+          fi
+
+          terraform plan "${plan_args[@]}" > plan.txt 2>&1
+          status=$?
+          set -e
+
+          {
+            echo "## Terraform Plan: ${{ matrix.module }}"
+            echo ""
+            echo '```terraform'
+            cat plan.txt
+            echo '```'
+          } >> "$GITHUB_STEP_SUMMARY"
+
+          exit $status

@@ -1,7 +1,7 @@
 module "alb" {
   source = "terraform-aws-modules/alb/aws"
 
-  name               = "my-alb"
+  name               = "${var.name}-alb"
   vpc_id             = var.vpc_id
   subnets            = var.public_subnet_ids
   load_balancer_type = "application"
@@ -36,7 +36,7 @@ module "alb" {
 
   target_groups = {
     ex-instance = {
-      name_prefix       = "app-"
+      name_prefix       = var.target_group_name_prefix
       protocol          = "HTTP"
       port              = 80
       target_type       = "instance"
@@ -60,7 +60,7 @@ module "alb" {
 }
 
 resource "aws_security_group" "ec2" {
-  name        = "ec2_sg"
+  name        = "${var.name}-ec2-sg"
   description = "Security group for EC2 instances"
   vpc_id      = var.vpc_id
 
@@ -80,7 +80,7 @@ resource "aws_security_group" "ec2" {
 }
 
 resource "aws_launch_template" "private" {
-  name = "my-launch-template"
+  name_prefix = "${var.name}-"
 
   block_device_mappings {
     device_name = "/dev/sdf"
@@ -104,7 +104,7 @@ resource "aws_launch_template" "private" {
     resource_type = "instance"
 
     tags = {
-      Name = "test"
+      Name = var.name
     }
   }
 

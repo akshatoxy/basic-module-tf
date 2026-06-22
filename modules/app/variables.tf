@@ -1,3 +1,8 @@
+variable "name" {
+  description = "Name prefix for application resources"
+  type        = string
+}
+
 variable "vpc_id" {
   description = "The CIDR block for the VPC"
   type        = string
@@ -5,11 +10,6 @@ variable "vpc_id" {
 
 variable "public_subnet_ids" {
   description = "A list of public subnet IDs"
-  type        = list(string)
-}
-
-variable "public_subnets_cidrs" {
-  description = "The CIDR block for the public subnets"
   type        = list(string)
 }
 
@@ -36,11 +36,6 @@ variable "private_subnets_ids" {
   type = list(string)
 }
 
-variable "availability_zones" {
-  description = "The availability zones for the subnets"
-  type        = list(string)
-}
-
 variable "desired_capacity" {
   description = "The desired capacity of the Auto Scaling group"
   type        = number
@@ -54,4 +49,10 @@ variable "max_size" {
 variable "min_size" {
   description = "The minimum size of the Auto Scaling group"
   type        = number
+}
+
+variable "target_group_name_prefix" {
+  description = "Short prefix for the ALB target group name"
+  type        = string
+  default     = "app-"
 }
